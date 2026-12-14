@@ -62,23 +62,31 @@ def main(_):
     # Set up environment and dataset.
     config = FLAGS.agent
     oracle = config.get('oracle_xy', False)
+    reference = config.get('reference_method')
+    if reference and config.reference_task != FLAGS.env_name:
+        raise ValueError('The reference configuration must match --env_name')
     if oracle and FLAGS.env_name not in TASKS.values():
         raise ValueError(f'Expected an Oracle dataset in {tuple(TASKS.values())}')
     env, train_dataset, val_dataset = make_env_and_datasets(
         FLAGS.env_name, frame_stack=config['frame_stack'], dataset_dir=FLAGS.dataset_dir
     )
 
-    dataset_class = {
-        'GCDataset': GCDataset,
-        'HGCDataset': HGCDataset,
-    }[config['dataset_class']]
-    train_dataset = dataset_class(Dataset.create(**train_dataset), config)
-    if val_dataset is not None:
-        val_dataset = dataset_class(Dataset.create(**val_dataset), config)
-
-    # Initialize agent.
     random.seed(FLAGS.seed)
     np.random.seed(FLAGS.seed)
+    if reference:
+        from agents import references
+
+        # DCRL initializes its recursion schedule in the dataset constructor.
+        train_dataset = references.build_dataset(train_dataset, config)
+        val_dataset = references.build_dataset(val_dataset, config) if val_dataset is not None else None
+    else:
+        dataset_class = {
+            'GCDataset': GCDataset,
+            'HGCDataset': HGCDataset,
+        }[config['dataset_class']]
+        train_dataset = dataset_class(Dataset.create(**train_dataset), config)
+        if val_dataset is not None:
+            val_dataset = dataset_class(Dataset.create(**val_dataset), config)
 
     if oracle:
         for split in (train_dataset, val_dataset):
@@ -95,17 +103,20 @@ def main(_):
         eval_rng = np.random.RandomState(FLAGS.seed).get_state()
 
     example_batch = train_dataset.sample(1)
-    if config['discrete']:
-        # Fill with the maximum action to let the agent know the action space size.
-        example_batch['actions'] = np.full_like(example_batch['actions'], env.action_space.n - 1)
+    if reference:
+        agent = references.create_agent(FLAGS.seed, example_batch, config)
+    else:
+        if config['discrete']:
+            # Fill with the maximum action to let the agent know the action space size.
+            example_batch['actions'] = np.full_like(example_batch['actions'], env.action_space.n - 1)
 
-    agent_class = agents[config['agent_name']]
-    agent = agent_class.create(
-        FLAGS.seed,
-        example_batch['observations'],
-        example_batch['actions'],
-        config,
-    )
+        agent_class = agents[config['agent_name']]
+        agent = agent_class.create(
+            FLAGS.seed,
+            example_batch['observations'],
+            example_batch['actions'],
+            config,
+        )
 
     # Restore agent.
     if FLAGS.restore_path is not None:
@@ -128,6 +139,8 @@ def main(_):
                 val_batch = val_dataset.sample(config['batch_size'])
                 _, val_info = agent.total_loss(val_batch, grad_params=None)
                 train_metrics.update({f'validation/{k}': v for k, v in val_info.items()})
+            if reference:
+                train_metrics = references.log_metrics(train_metrics)
             train_metrics['time/epoch_time'] = (time.time() - last_time) / FLAGS.log_interval
             train_metrics['time/total_time'] = time.time() - first_time
             last_time = time.time()
@@ -155,7 +168,8 @@ def main(_):
                     agent=eval_agent,
                     env=env,
                     task_id=task_id,
-                    config=config,
+                    # TRL's 'discrete' is an unused nested head configuration.
+                    config={'discrete': False} if reference else config,
                     num_eval_episodes=FLAGS.eval_episodes,
                     num_video_episodes=FLAGS.video_episodes,
                     video_frame_skip=FLAGS.video_frame_skip,

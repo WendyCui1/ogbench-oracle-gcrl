@@ -13,6 +13,8 @@ from impls.oracle_tasks import TASKS
 
 ROOT = Path(__file__).resolve().parent
 METHODS = ('scaling_crl', 'lac', 'pac_fql', 'pac_fql_4')
+ADDED = ('crl', 'iql', 'trl', 'dcrl')
+GROUPS = {'all': METHODS, 'new': ADDED, 'matrix': METHODS + ADDED}
 CHECKPOINTS = tuple(range(100000, 1000001, 100000))
 STEPS = (800000, 900000, 1000000)
 
@@ -77,7 +79,13 @@ def summarize(base, methods, smoke, task, progress=False):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('agent', choices=(*METHODS, 'all'), nargs='?', default='all')
+    p.add_argument(
+        'agent',
+        choices=(*METHODS, *ADDED, *GROUPS),
+        nargs='?',
+        default='all',
+        help='all (default): original four, new: CRL/IQL/TRL/DCRL, matrix: all eight per environment',
+    )
     p.add_argument('--dataset-dir', type=Path, default=Path.home() / '.ogbench/data')
     p.add_argument('--output', type=Path, default=Path('runs'))
     p.add_argument('--smoke', action='store_true')
@@ -87,7 +95,7 @@ def main():
     mode.add_argument('--progress', action='store_true', help='Show completed evaluations during training')
     mode.add_argument('--dry-run', action='store_true')
     args = p.parse_args()
-    methods = METHODS if args.agent == 'all' else [args.agent]
+    methods = GROUPS.get(args.agent, (args.agent,))
     tasks = TASKS.values() if args.env == 'both' else [TASKS.get(args.env, args.env)]
     for task in tasks:
         run_task(args, methods, task)
@@ -102,6 +110,7 @@ def run_task(args, methods, task):
     for name in methods:
         if args.summary_only or args.progress:
             break
+        agent_file = f'agents/references.py:{name},{task}' if name in ADDED else f'agents/{name}.py'
         cmd = [
             sys.executable,
             'main.py',
@@ -110,7 +119,7 @@ def run_task(args, methods, task):
             '--seed=0',
             f'--env_name={task}',
             f'--run_group={name}',
-            f'--agent=agents/{name}.py',
+            f'--agent={agent_file}',
             f'--dataset_dir={args.dataset_dir.resolve()}',
             f'--save_dir={base}',
             '--eval_tasks=5',

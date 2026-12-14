@@ -1,10 +1,16 @@
 # Oracle GCRL · AntMaze Giant 与 HumanoidMaze Medium
 
-**[实验协议、安装、内网单卡和四卡运行说明](ORACLE.md)**
+**[新增 CRL、IQL、TRL、DCRL 和八卡运行说明](BASELINES.md) · [安装、数据和原四组协议](ORACLE.md)**
 
-公开 fork 自 seohongpark/ogbench。三个基线为 Scaling CRL 残差骨干、LAC-L、PAC-FQL。第四组只将 PAC-FQL 的 TD horizon 从 1 改为 4。两个环境各跑四组，统一使用二维 Oracle 目标、seed 0、1M 更新和五任务评估，每 100k 显示成功率。
+每个环境 8 组，共 16 个独立作业。每组训练一个覆盖五个任务的策略，seed 0，γ=0.995，更新 1M 次，每 100k 评估每任务 50 局。
 
-已有 AntMaze 作业时，使用 `python oracle.py --env humanoidmaze --dataset-dir "$DATA"` 单独运行新增四组。用 `python oracle.py --env both --progress` 查看中间结果。
+| 参数 | 每个环境运行的方法 |
+|---|---|
+| 默认或 `all` | Scaling CRL、LAC-L、PAC-FQL、PAC-FQL 4 步版 |
+| `new` | CRL、IQL、TRL、DCRL |
+| `matrix` | 以上全部八组 |
+
+准备好数据后，`bash run_new_8gpu.sh` 只并行启动新增的 8 个作业。用 `python oracle.py matrix --env both --progress` 查看两个环境每 100k 的成功率。
 
 以下保留 OGBench 上游说明。
 
