@@ -1,4 +1,4 @@
-"""Launch OGBench impls/main.py with one locked AntMaze Oracle protocol."""
+"""Launch OGBench impls/main.py with one Oracle protocol for AntMaze and HumanoidMaze."""
 
 import argparse
 import csv
@@ -9,9 +9,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from impls.oracle_tasks import TASKS
+
 ROOT = Path(__file__).resolve().parent
 METHODS = ('scaling_crl', 'lac', 'pac_fql', 'pac_fql_4')
-TASK = 'antmaze-giant-navigate-oraclerep-v0'
+CHECKPOINTS = tuple(range(100000, 1000001, 100000))
 STEPS = (800000, 900000, 1000000)
 
 
@@ -23,15 +25,23 @@ def final_score(scores):
     return statistics.mean(scores[step] for step in STEPS)
 
 
-def summarize(base, methods, smoke):
+def summarize(base, methods, smoke, task, progress=False):
+    print(task)
+    table = {}
+    expected = [1, 2] if smoke else [1, *CHECKPOINTS]
     for name in methods:
         logs = list((base / 'OGBench' / name).glob('*/eval.csv'))
+        if progress and not logs:
+            continue
         if len(logs) != 1:
             raise ValueError(f'Expected exactly one eval.csv for {name} in {base}, found {len(logs)}')
         with logs[0].open() as f:
             rows = list(csv.DictReader(f))
-        expected = [1, 2] if smoke else [1, *range(100000, 1000001, 100000)]
-        if [int(row['step']) for row in rows] != expected:
+        if progress:
+            expected_rows = expected[: len(rows)]
+        else:
+            expected_rows = expected
+        if [int(row['step']) for row in rows] != expected_rows:
             raise ValueError(f'{name}: incomplete or duplicate evaluations')
         scores = {}
         for row in rows:
@@ -41,12 +51,28 @@ def summarize(base, methods, smoke):
             scores[int(row['step'])] = statistics.mean(rates)
             if abs(scores[int(row['step'])] - float(row['evaluation/overall_success'])) > 1e-6:
                 raise ValueError('Inconsistent aggregate')
+        table[name] = scores
+        if progress:
+            continue
         if smoke:
             print(f'{name}: smoke only, both five-task evaluations complete')
         else:
-            result = {'agent': name, 'seed': 0, 'success_by_step': scores, 'final_success': final_score(scores)}
+            result = {
+                'env_name': task,
+                'agent': name,
+                'seed': 0,
+                'success_by_step': scores,
+                'final_success': final_score(scores),
+            }
             (base / f'{name}.json').write_text(json.dumps(result, indent=2) + '\n')
             print(f'{name}: mean success over 800k/900k/1M = {final_score(scores):.2%}')
+
+    if not smoke or progress:
+        print(f'{"step":>8}' + ''.join(f'{name:>15}' for name in methods))
+        for step in [1, 2] if smoke else CHECKPOINTS:
+            label = str(step) if smoke else f'{step // 1000}k'
+            row = [table.get(name, {}).get(step) for name in methods]
+            print(f'{label:>8}' + ''.join(f'{value:>15.2%}' if value is not None else f'{"—":>15}' for value in row))
 
 
 def main():
@@ -55,13 +81,26 @@ def main():
     p.add_argument('--dataset-dir', type=Path, default=Path.home() / '.ogbench/data')
     p.add_argument('--output', type=Path, default=Path('runs'))
     p.add_argument('--smoke', action='store_true')
-    p.add_argument('--summary-only', action='store_true')
-    p.add_argument('--dry-run', action='store_true')
+    p.add_argument('--env', choices=(*TASKS, *TASKS.values(), 'both'), default='antmaze')
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument('--summary-only', action='store_true')
+    mode.add_argument('--progress', action='store_true', help='Show completed evaluations during training')
+    mode.add_argument('--dry-run', action='store_true')
     args = p.parse_args()
     methods = METHODS if args.agent == 'all' else [args.agent]
-    base = args.output.resolve() / ('smoke' if args.smoke else 'oracle-1m')
+    tasks = TASKS.values() if args.env == 'both' else [TASKS.get(args.env, args.env)]
+    for task in tasks:
+        run_task(args, methods, task)
+
+
+def run_task(args, methods, task):
+    # Preserve existing AntMaze paths and isolate HumanoidMaze jobs.
+    root = args.output.resolve()
+    if task != TASKS['antmaze']:
+        root = root / task
+    base = root / ('smoke' if args.smoke else 'oracle-1m')
     for name in methods:
-        if args.summary_only:
+        if args.summary_only or args.progress:
             break
         cmd = [
             sys.executable,
@@ -69,7 +108,7 @@ def main():
             '--local_csv',
             '--video_episodes=0',
             '--seed=0',
-            f'--env_name={TASK}',
+            f'--env_name={task}',
             f'--run_group={name}',
             f'--agent=agents/{name}.py',
             f'--dataset_dir={args.dataset_dir.resolve()}',
@@ -96,7 +135,7 @@ def main():
         env = dict(os.environ, PYTHONPATH=str(ROOT) + os.pathsep + os.environ.get('PYTHONPATH', ''))
         subprocess.run(cmd, check=True, env=env, cwd=ROOT / 'impls')
     if not args.dry_run:
-        summarize(base, methods, args.smoke)
+        summarize(base, methods, args.smoke, task, args.progress)
 
 
 if __name__ == '__main__':

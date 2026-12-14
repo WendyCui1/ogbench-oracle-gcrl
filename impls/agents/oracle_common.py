@@ -31,8 +31,8 @@ def init_network(seed, modules, inputs, optimizer, targets):
 
 
 def condition(obs, goal):
-    if obs.shape[-1] != 29 or goal.shape[-1] != 2:
-        raise ValueError('Expected AntMaze observation and XY goal')
+    if goal.shape[-1] != 2:
+        raise ValueError('Expected a two-dimensional XY goal')
     return jnp.concatenate((obs, goal), axis=-1).astype(jnp.float32)
 
 

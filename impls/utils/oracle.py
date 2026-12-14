@@ -22,8 +22,8 @@ def nstep(data, starts, goals, last_valid, horizon, gamma):
 def oracle_batch(sampler, batch, idxs, value_idxs, actor_idxs):
     data, cfg = sampler.dataset, sampler.config
     xy = data['oracle_reps']
-    if xy.shape[-1] != 2 or data['observations'].shape[-1] != 29:
-        raise ValueError('Expected AntMaze 29D observations and 2D oracle_reps')
+    if xy.shape[-1] != 2:
+        raise ValueError('Expected 2D oracle_reps')
     batch['value_goals'] = xy[value_idxs]
     batch['actor_goals'] = xy[actor_idxs]
     if cfg['horizon'] == 1:

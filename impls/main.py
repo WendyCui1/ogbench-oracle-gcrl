@@ -10,6 +10,7 @@ import tqdm
 from absl import app, flags
 from agents import agents
 from ml_collections import config_flags
+from oracle_tasks import TASKS, format_rates
 from utils.datasets import Dataset, GCDataset, HGCDataset
 from utils.env_utils import make_env_and_datasets
 from utils.evaluation import evaluate
@@ -61,8 +62,8 @@ def main(_):
     # Set up environment and dataset.
     config = FLAGS.agent
     oracle = config.get('oracle_xy', False)
-    if oracle and FLAGS.env_name != 'antmaze-giant-navigate-oraclerep-v0':
-        raise ValueError('Use antmaze-giant-navigate-oraclerep-v0 for the Oracle agents')
+    if oracle and FLAGS.env_name not in TASKS.values():
+        raise ValueError(f'Expected an Oracle dataset in {tuple(TASKS.values())}')
     env, train_dataset, val_dataset = make_env_and_datasets(
         FLAGS.env_name, frame_stack=config['frame_stack'], dataset_dir=FLAGS.dataset_dir
     )
@@ -80,6 +81,12 @@ def main(_):
     np.random.seed(FLAGS.seed)
 
     if oracle:
+        for split in (train_dataset, val_dataset):
+            if split is not None and (
+                split.dataset['observations'].shape[1:] != env.observation_space.shape
+                or split.dataset['actions'].shape[1:] != env.action_space.shape
+            ):
+                raise ValueError(f'Dataset dimensions do not match {FLAGS.env_name}')
         env.action_space.seed(FLAGS.seed)
         _, reset_info = env.reset(seed=FLAGS.seed)
         if reset_info['goal'].shape != (2,) or len(env.unwrapped.task_infos) != 5:
@@ -174,6 +181,8 @@ def main(_):
                 wandb.log(eval_metrics, step=i)
             eval_logger.log(eval_metrics, step=i)
             if oracle:
+                rates = format_rates(eval_metrics)
+                print(f'[{FLAGS.env_name} {config["agent_name"]} step={i}] {rates}', flush=True)
                 eval_rng = np.random.get_state()
                 np.random.set_state(train_rng)
 

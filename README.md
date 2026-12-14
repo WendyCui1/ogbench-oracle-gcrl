@@ -1,8 +1,10 @@
-# Oracle GCRL · AntMaze Giant
+# Oracle GCRL · AntMaze Giant 与 HumanoidMaze Medium
 
 **[实验协议、安装、内网单卡和四卡运行说明](ORACLE.md)**
 
-公开 fork 自 seohongpark/ogbench。三个基线为 Scaling CRL 残差骨干、LAC-L、PAC-FQL。第四组只将 PAC-FQL 的 TD horizon 从 1 改为 4。四组统一使用 29 维状态、二维 Oracle 目标、seed 0、1M 更新和五任务评估。
+公开 fork 自 seohongpark/ogbench。三个基线为 Scaling CRL 残差骨干、LAC-L、PAC-FQL。第四组只将 PAC-FQL 的 TD horizon 从 1 改为 4。两个环境各跑四组，统一使用二维 Oracle 目标、seed 0、1M 更新和五任务评估，每 100k 显示成功率。
+
+已有 AntMaze 作业时，使用 `python oracle.py --env humanoidmaze --dataset-dir "$DATA"` 单独运行新增四组。用 `python oracle.py --env both --progress` 查看中间结果。
 
 以下保留 OGBench 上游说明。
 

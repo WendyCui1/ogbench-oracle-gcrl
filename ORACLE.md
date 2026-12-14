@@ -1,6 +1,13 @@
-# AntMaze Giant · Oracle GCRL
+# Oracle GCRL · AntMaze Giant 与 HumanoidMaze Medium
 
-只使用 `antmaze-giant-navigate-oraclerep-v0`。三个基线加一个四步消融，每项独立训练一套共享策略。实验关注 PAC-FQL 的 TD horizon，只有 PAC 两项构成单变量对照。
+每个环境包含三个基线和一个四步消融，共 8 个独立训练作业。每项训练一套策略覆盖本环境的五个目标。切换环境时每个 Agent 的超参数均保持不变，包括 γ=0.995。环境本身决定状态维度、动作维度和回合上限。
+
+| 启动参数 | 官方数据集 | 状态 | 动作 | Oracle 目标 | 回合上限 |
+|---|---|---:|---:|---:|---:|
+| `--env antmaze`（默认） | `antmaze-giant-navigate-oraclerep-v0` | 29 | 8 | XY | 1000 步 |
+| `--env humanoidmaze` | `humanoidmaze-medium-navigate-oraclerep-v0` | 69 | 21 | XY | 2000 步 |
+
+也可向 `--env` 传入完整数据集名。`--env both` 先跑 AntMaze，再跑 HumanoidMaze。已有 AntMaze 结果时只启动 HumanoidMaze，避免重复训练。
 
 ## 内网运行
 
@@ -14,40 +21,59 @@ source .venv/bin/activate
 python -m pip install -r requirements-oracle.txt 'jax[cuda12]==0.6.0'
 python -c "import jax; print(jax.devices()); assert jax.default_backend() == 'gpu'"
 export DATA=/path/to/ogbench-data
-python oracle.py --dry-run
-python oracle.py --dataset-dir "$DATA" --smoke
+python oracle.py --env both --dry-run
+python oracle.py --env humanoidmaze --dataset-dir "$DATA" --smoke
 ```
 
-内网需预先准备 [训练集](https://rail.eecs.berkeley.edu/datasets/ogbench/antmaze-giant-navigate-v0.npz) 和 [验证集](https://rail.eecs.berkeley.edu/datasets/ogbench/antmaze-giant-navigate-v0-val.npz)。两个文件放在同一目录，保留原名和 qpos。未指定时使用 ~/.ogbench/data。缺文件时上游会尝试联网下载，首次下载请串行完成。
+预先将所选环境的训练集和验证集放入同一目录，保留文件名和 qpos。默认目录为 ~/.ogbench/data。缺文件时上游会尝试联网下载，首次下载请串行完成。
 
-冒烟模式保留网络尺寸，每组 batch 8，更新 2 次，每次评估五任务各一局，保存到 runs/smoke。短跑分数没有性能含义。
+| 环境 | 官方训练集 | 官方验证集 |
+|---|---|---|
+| HumanoidMaze Medium | [humanoidmaze-medium-navigate-v0.npz](https://rail.eecs.berkeley.edu/datasets/ogbench/humanoidmaze-medium-navigate-v0.npz) | [humanoidmaze-medium-navigate-v0-val.npz](https://rail.eecs.berkeley.edu/datasets/ogbench/humanoidmaze-medium-navigate-v0-val.npz) |
+| AntMaze Giant | [antmaze-giant-navigate-v0.npz](https://rail.eecs.berkeley.edu/datasets/ogbench/antmaze-giant-navigate-v0.npz) | [antmaze-giant-navigate-v0-val.npz](https://rail.eecs.berkeley.edu/datasets/ogbench/antmaze-giant-navigate-v0-val.npz) |
 
-**正式训练任选一种启动方式**。单卡串行执行四组可用
+冒烟模式保留网络尺寸，每组 batch 8，更新 2 次，每次评估五任务各一局，单独保存到 smoke 目录。短跑分数没有性能含义。
+
+**正式训练任选一种启动方式**。下例只增加 HumanoidMaze，在新目录中从头跑两个环境时可把 humanoidmaze 换成 both。
+
+单卡串行运行四组
 
 ```bash
-python oracle.py --dataset-dir "$DATA"
+python oracle.py --env humanoidmaze --dataset-dir "$DATA"
 ```
 
-四张卡并行时，每个作业占一张卡。先确认两份数据均已就绪。
+四卡并行，每个作业一张卡
 
 ```bash
 set -e
-CUDA_VISIBLE_DEVICES=0 python oracle.py scaling_crl --dataset-dir "$DATA" & p1=$!
-CUDA_VISIBLE_DEVICES=1 python oracle.py lac         --dataset-dir "$DATA" & p2=$!
-CUDA_VISIBLE_DEVICES=2 python oracle.py pac_fql     --dataset-dir "$DATA" & p3=$!
-CUDA_VISIBLE_DEVICES=3 python oracle.py pac_fql_4   --dataset-dir "$DATA" & p4=$!
+ENV_NAME=humanoidmaze
+CUDA_VISIBLE_DEVICES=0 python oracle.py scaling_crl --env "$ENV_NAME" --dataset-dir "$DATA" & p1=$!
+CUDA_VISIBLE_DEVICES=1 python oracle.py lac         --env "$ENV_NAME" --dataset-dir "$DATA" & p2=$!
+CUDA_VISIBLE_DEVICES=2 python oracle.py pac_fql     --env "$ENV_NAME" --dataset-dir "$DATA" & p3=$!
+CUDA_VISIBLE_DEVICES=3 python oracle.py pac_fql_4   --env "$ENV_NAME" --dataset-dir "$DATA" & p4=$!
 wait "$p1" "$p2" "$p3" "$p4"
-python oracle.py --summary-only
+python oracle.py --env "$ENV_NAME" --summary-only
 ```
 
-正式结果写到 `runs/oracle-1m/OGBench/<agent>/sd000_*/`，包含 flags.json、train.csv、eval.csv 和每 100k 保存的 params_*.pkl。四组共 40 个检查点，建议预留 3 GB 以上空间。指定 `--output runs2` 可开新一轮，汇总时传同样参数。程序拒绝覆盖旧作业，不会自动续训。
+## 每 100k 查看成功率
 
-每组在 `runs/oracle-1m/<agent>.json` 给出 success_by_step 和 final_success，数值范围为 0 到 1。保留官方第 1 步评估，然后每 100k 评估一次，到 1M 为止。每次 5 × 50 局，每组共 2750 局。最终分数取 800k、900k 和 1M 三个五任务均值的算术平均，每组共用 750 局计算。仅 seed 0，不能衡量跨种子方差。
+每次评估立即打印各目标成功率和五目标均值。训练中在另一个终端运行以下命令，可随时查看两个环境的四组均值，未完成的评估显示为 —。这个命令只读取已有日志，支持旧 AntMaze 作业。
+
+```bash
+python oracle.py --env both --progress
+```
+
+结果表按 100k、200k、300k、400k、500k、600k、700k、800k、900k、1M 逐行显示。每次五个任务各 50 局。原始 eval.csv 另含官方第 1 步评估，每组共 2750 局。正式训练完成后，`--summary-only` 会检查评估完整性，打印各阶段均值并写入每组的 JSON。另保留 800k、900k 和 1M 三次均值的平均作为 final_success。仅 seed 0。
+
+- AntMaze 目录保留为 `runs/oracle-1m/`。
+- HumanoidMaze 目录为 `runs/humanoidmaze-medium-navigate-oraclerep-v0/oracle-1m/`。
+- 两个目录下均有 `OGBench/<agent>/sd000_*/`，包含 flags.json、train.csv、eval.csv 和每 100k 保存的 params_*.pkl。汇总文件 `<agent>.json` 的 success_by_step 和 final_success 均在 0 到 1 之间。
+- 指定 `--output runs2` 可开新一轮，查看和汇总时传相同参数。程序拒绝覆盖旧作业，不自动续训。
 
 ## 可核查的实验协议
 
 - 直接调用 [OGBench 训练入口](impls/main.py)。保留原始 [评估函数](impls/utils/evaluation.py) 和 [环境](ogbench/locomaze/maze.py)，关闭视频。本地日志开关、数据目录和 Oracle 维度检查在入口层。固定环境与动作空间种子，分开保存训练和评估的 NumPy RNG 状态，让不同 batch 大小的作业使用相同的评估随机序列。每局 reset 都重新生成目标。
-- 官方加载器按 `oraclerep` 选择 `antmaze-giant-v0` 和 `use_oracle_rep=True`。训练样本保留 29 维观测，Actor 与 Critic 分别使用所采目标的二维 XY。评估直接使用当局 `info['goal']`。成功由环境在动作后检查 XY 距离 ≤ 0.5，每局上限 1000 步。训练不读取五个测试坐标，不保存目标向量，无 singletask 分支。
+- 官方加载器按 `oraclerep` 选择对应环境并设置 `use_oracle_rep=True`。训练样本保留各环境的原始观测，Actor 与 Critic 分别使用所采目标的二维 XY。评估直接使用当局 `info['goal']`。成功由环境在动作后检查 XY 距离 ≤ 0.5，回合上限由各环境决定。训练不读取五个测试坐标，不保存目标向量，无 singletask 分支。
 - [GCDataset](impls/utils/datasets.py) 沿用官方索引采样，在 Oracle 分支按这些索引读取 [oracle_reps](ogbench/relabel_utils.py)。所有 Actor 独立均匀采同轨迹未来目标。CRL Critic 按官方配置 100% 采几何未来目标，用批内负样本。TD 方法直接读取 [GCIQL 配置](impls/agents/gciql.py) 的当前、几何未来、随机比例 20%、50%、30%。折扣均为 0.995。
 - [TD 奖励](impls/utils/oracle.py) 沿用 GCIQL 动作前索引命中判据，命中得 0 并关闭 bootstrap，其余得 −1。Oracle 只改变目标表示。四步版本锁定同一目标，累加至多四个逐步折扣奖励。未命中时加 γ^h 乘以同一目标下第 h 步后继的完整回报分布，再做 C51 投影。h 受轨迹有效剩余动作数限制，超时在最后一个观测 bootstrap，不跨轨迹。目标恰为 t+4 时由后继价值处理。
 - [PAC-FQL 四步版](impls/agents/pac_fql_4.py) 继承 [单步版](impls/agents/pac_fql.py)，只改变注册名和 horizon。相同初始化、网络、训练预算、目标索引抽样、动作噪声、蒸馏、优化器和评估。每步仍执行一个动作。两个 PAC 作业都保留 FQL 高斯潜变量，评估 temperature=0 不会消除潜变量采样。
