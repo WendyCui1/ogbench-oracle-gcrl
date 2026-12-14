@@ -1,3 +1,13 @@
+# Oracle GCRL · AntMaze Giant
+
+**[实验协议、安装、内网单卡和四卡运行说明](ORACLE.md)**
+
+公开 fork 自 seohongpark/ogbench。三个基线为 Scaling CRL 残差骨干、LAC-L、PAC-FQL。第四组只将 PAC-FQL 的 TD horizon 从 1 改为 4。四组统一使用 29 维状态、二维 Oracle 目标、seed 0、1M 更新和五任务评估。
+
+以下保留 OGBench 上游说明。
+
+---
+
 <div align="center">
 <img src="assets/ogbench.svg" width="300px"/>
 

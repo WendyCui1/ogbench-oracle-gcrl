@@ -7,7 +7,6 @@ from collections import defaultdict
 import jax
 import numpy as np
 import tqdm
-import wandb
 from absl import app, flags
 from agents import agents
 from ml_collections import config_flags
@@ -15,10 +14,12 @@ from utils.datasets import Dataset, GCDataset, HGCDataset
 from utils.env_utils import make_env_and_datasets
 from utils.evaluation import evaluate
 from utils.flax_utils import restore_agent, save_agent
-from utils.log_utils import CsvLogger, get_exp_name, get_flag_dict, get_wandb_video, setup_wandb
+from utils.log_utils import CsvLogger, wandb, get_exp_name, get_flag_dict, get_wandb_video, setup_wandb
 
 FLAGS = flags.FLAGS
 
+flags.DEFINE_bool('local_csv', False, 'Log locally only, with no W&B connection.')
+flags.DEFINE_string('dataset_dir', None, 'OGBench dataset directory.')
 flags.DEFINE_string('run_group', 'Debug', 'Run group.')
 flags.DEFINE_integer('seed', 0, 'Random seed.')
 flags.DEFINE_string('env_name', 'antmaze-large-navigate-v0', 'Environment (dataset) name.')
@@ -45,17 +46,26 @@ config_flags.DEFINE_config_file('agent', 'agents/gciql.py', lock_config=False)
 def main(_):
     # Set up logger.
     exp_name = get_exp_name(FLAGS.seed)
-    setup_wandb(project='OGBench', group=FLAGS.run_group, name=exp_name)
+    if not FLAGS.local_csv:
+        setup_wandb(project='OGBench', group=FLAGS.run_group, name=exp_name)
+    elif FLAGS.video_episodes:
+        raise ValueError('Use --video_episodes=0 with --local_csv')
 
-    FLAGS.save_dir = os.path.join(FLAGS.save_dir, wandb.run.project, FLAGS.run_group, exp_name)
-    os.makedirs(FLAGS.save_dir, exist_ok=True)
+    FLAGS.save_dir = os.path.join(FLAGS.save_dir, 'OGBench' if FLAGS.local_csv else wandb.run.project, FLAGS.run_group, exp_name)
+    os.makedirs(FLAGS.save_dir, exist_ok=not FLAGS.local_csv)
+    print('Run directory:', FLAGS.save_dir, flush=True)
     flag_dict = get_flag_dict()
     with open(os.path.join(FLAGS.save_dir, 'flags.json'), 'w') as f:
         json.dump(flag_dict, f)
 
     # Set up environment and dataset.
     config = FLAGS.agent
-    env, train_dataset, val_dataset = make_env_and_datasets(FLAGS.env_name, frame_stack=config['frame_stack'])
+    oracle = config.get('oracle_xy', False)
+    if oracle and FLAGS.env_name != 'antmaze-giant-navigate-oraclerep-v0':
+        raise ValueError('Use antmaze-giant-navigate-oraclerep-v0 for the Oracle agents')
+    env, train_dataset, val_dataset = make_env_and_datasets(
+        FLAGS.env_name, frame_stack=config['frame_stack'], dataset_dir=FLAGS.dataset_dir
+    )
 
     dataset_class = {
         'GCDataset': GCDataset,
@@ -68,6 +78,14 @@ def main(_):
     # Initialize agent.
     random.seed(FLAGS.seed)
     np.random.seed(FLAGS.seed)
+
+    if oracle:
+        env.action_space.seed(FLAGS.seed)
+        _, reset_info = env.reset(seed=FLAGS.seed)
+        if reset_info['goal'].shape != (2,) or len(env.unwrapped.task_infos) != 5:
+            raise ValueError('Expected five Oracle XY tasks')
+        # Separate evaluation randomness so differing batch sizes do not change test goals.
+        eval_rng = np.random.RandomState(FLAGS.seed).get_state()
 
     example_batch = train_dataset.sample(1)
     if config['discrete']:
@@ -106,11 +124,15 @@ def main(_):
             train_metrics['time/epoch_time'] = (time.time() - last_time) / FLAGS.log_interval
             train_metrics['time/total_time'] = time.time() - first_time
             last_time = time.time()
-            wandb.log(train_metrics, step=i)
+            if not FLAGS.local_csv:
+                wandb.log(train_metrics, step=i)
             train_logger.log(train_metrics, step=i)
 
         # Evaluate agent.
         if i == 1 or i % FLAGS.eval_interval == 0:
+            if oracle:
+                train_rng = np.random.get_state()
+                np.random.set_state(eval_rng)
             if FLAGS.eval_on_cpu:
                 eval_agent = jax.device_put(agent, device=jax.devices('cpu')[0])
             else:
@@ -148,8 +170,12 @@ def main(_):
                 video = get_wandb_video(renders=renders, n_cols=num_tasks)
                 eval_metrics['video'] = video
 
-            wandb.log(eval_metrics, step=i)
+            if not FLAGS.local_csv:
+                wandb.log(eval_metrics, step=i)
             eval_logger.log(eval_metrics, step=i)
+            if oracle:
+                eval_rng = np.random.get_state()
+                np.random.set_state(train_rng)
 
         # Save agent.
         if i % FLAGS.save_interval == 0:

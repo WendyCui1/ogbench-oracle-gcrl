@@ -5,8 +5,12 @@ from datetime import datetime
 import absl.flags as flags
 import ml_collections
 import numpy as np
-import wandb
 from PIL import Image, ImageEnhance
+
+try:
+    import wandb
+except ImportError:
+    wandb = None
 
 
 class CsvLogger:
@@ -16,7 +20,7 @@ class CsvLogger:
         self.path = path
         self.header = None
         self.file = None
-        self.disallowed_types = (wandb.Image, wandb.Video, wandb.Histogram)
+        self.disallowed_types = () if wandb is None else (wandb.Image, wandb.Video, wandb.Histogram)
 
     def log(self, row, step):
         row['step'] = step

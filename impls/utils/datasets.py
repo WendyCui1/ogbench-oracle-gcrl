@@ -6,6 +6,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from flax.core.frozen_dict import FrozenDict
+from utils.oracle import oracle_batch
 
 
 def get_size(data):
@@ -242,6 +243,9 @@ class GCDataset:
         successes = (idxs == value_goal_idxs).astype(float)
         batch['masks'] = 1.0 - successes
         batch['rewards'] = successes - (1.0 if self.config['gc_negative'] else 0.0)
+
+        if self.config.get('oracle_xy', False):
+            oracle_batch(self, batch, idxs, value_goal_idxs, actor_goal_idxs)
 
         if self.config['p_aug'] is not None and not evaluation:
             if np.random.rand() < self.config['p_aug']:

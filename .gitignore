@@ -6,3 +6,8 @@ dist/
 .DS_Store
 .idea/
 .ruff_cache/
+.venv/
+runs/
+impls/exp/
+*.npz
+*.pkl

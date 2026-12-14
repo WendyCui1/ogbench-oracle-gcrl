@@ -1,0 +1,15 @@
+# Python 3.11. The launcher imports the OGBench checkout directly.
+gymnasium[mujoco]==0.29.1
+jax==0.6.0
+flax==0.10.5
+optax==0.2.4
+chex==0.1.89
+distrax==0.1.5
+tensorflow-probability==0.25.0
+orbax-checkpoint==0.11.12
+dm-control==1.0.34
+mujoco==3.3.7
+numpy==2.2.5
+ml-collections==1.1.0
+pillow>=10
+tqdm>=4.66
