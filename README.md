@@ -1,18 +1,129 @@
 # Oracle GCRL · AntMaze Giant 与 HumanoidMaze Medium
 
-**[新增 CRL、IQL、TRL、DCRL 和八卡运行说明](BASELINES.md) · [安装、数据和原四组协议](ORACLE.md)**
+**2 个环境 × 8 种方法 = 16 个独立训练作业。** 每个作业训练一个策略，覆盖所在环境的五个评估目标。下方命令用同一台 8 卡机器分两轮跑完，训练中可随时查看全部 16 个作业的成功率。
 
-每个环境 8 组，共 16 个独立作业。每组训练一个覆盖五个任务的策略，seed 0，γ=0.995，正式 batch 1024，更新 1M 次，每 100k 评估每任务 50 局。
+## 1. 完整实验矩阵
 
-| 参数 | 每个环境运行的方法 |
+表中每个环境列各有 8 个作业。编号 01–16 仅用于对照，启动时使用方法名和环境名。两轮都将 GPU 0–3 分给 AntMaze，GPU 4–7 分给 HumanoidMaze。
+
+| 轮次 | 方法 | 命令参数 | AntMaze Giant | HumanoidMaze Medium | 主要区别 |
+|---|---|---|---|---|---|
+| 1 | Scaling CRL | `scaling_crl` | 01 · GPU 0 | 05 · GPU 4 | 4 层残差双塔，二元对比学习 |
+| 1 | LAC-L | `lac` | 02 · GPU 1 | 06 · GPU 5 | 32 层残差 Critic，4 步，51 个回报原子 |
+| 1 | PAC-FQL | `pac_fql` | 03 · GPU 2 | 07 · GPU 6 | Perceiver Critic，1 步，201 个回报原子 |
+| 1 | PAC-FQL 4 步版 | `pac_fql_4` | 04 · GPU 3 | 08 · GPU 7 | 仅将 PAC-FQL 的 TD 步长改为 4 |
+| 2 | CRL | `crl` | 09 · GPU 0 | 13 · GPU 4 | MLP 双塔，二元对比学习 |
+| 2 | IQL | `iql` | 10 · GPU 1 | 14 · GPU 5 | GCIQL，单步 TD，V 使用 expectile 0.9 |
+| 2 | TRL | `trl` | 11 · GPU 2 | 15 · GPU 6 | 两段价值相乘，蒸馏到 XY 目标 Critic |
+| 2 | DCRL | `dcrl` | 12 · GPU 3 | 16 · GPU 7 | 递归分解与 25 步价值传播 |
+
+`oracle.py` 的分组参数中，`all`（默认）只选第一轮，`new` 只选第二轮，**`matrix --env both` 才包含完整的 16 个作业**。直接调用 Python 训练入口会串行执行，八卡并行请用第 3 节的命令。
+
+## 2. 统一实验设置
+
+| 环境参数 | OGBench 数据集 | 状态维度 | 动作维度 | 评估回合上限 |
+|---|---|---:|---:|---:|
+| `antmaze` | `antmaze-giant-navigate-oraclerep-v0` | 29 | 8 | 1,000 步 |
+| `humanoidmaze` | `humanoidmaze-medium-navigate-oraclerep-v0` | 69 | 21 | 2,000 步 |
+
+| 设置 | 全部 16 个正式作业 |
 |---|---|
-| 默认或 `all` | Scaling CRL、LAC-L、PAC-FQL、PAC-FQL 4 步版 |
-| `new` | CRL、IQL、TRL、DCRL |
-| `matrix` | 以上全部八组 |
+| 训练预算 | seed 0，每个作业更新 1,000,000 次，batch size 1024，γ = 0.995 |
+| 训练目标 | 离线轨迹动态重标记，Actor 从同轨迹未来均匀采样，输入二维 Oracle XY 目标 |
+| 评估目标 | 每个环境的 5 个官方任务，每局使用 reset 返回的 `info['goal']`，评估温度 0 |
+| 评估与保存 | 每 100,000 次更新评估并保存 checkpoint，每个目标 50 局，每次共 250 局 |
+| 中间成功率 | 每个检查点取五个目标成功率的算术平均，保留从 100k 到 1M 的全部 10 个点 |
+| 最终成绩 | 800k、900k、1M 三次五目标均值的平均值 |
 
-准备好数据后，`bash run_new_8gpu.sh` 只并行启动新增的 8 个作业。用 `python oracle.py matrix --env both --progress` 查看两个环境每 100k 的成功率。
+原始 `eval.csv` 还包含第 1 步评估，进度表只展示每 100k 的结果。各方法的 Critic 采样、损失和优化器见[第一轮方法说明](ORACLE.md)和[第二轮方法说明](BASELINES.md)。
 
-旧版本 LAC 和两组 PAC-FQL 的 batch 为 256。更新代码不会改变正在运行的作业或历史日志。用各作业 flags.json 的 agent.batch_size 核对，重新训练时可用 `--output runs-1024` 将新结果单独保存，查看进度时指定相同路径。
+## 3. 八卡分两轮启动
+
+### 准备数据和输出目录
+
+在仓库根目录执行。首次运行请按[安装与数据说明](ORACLE.md#内网运行)准备 Python 3.11、CUDA 版 JAX 和两个环境的训练集及验证集。将 `DATA` 改为存放四个 NPZ 文件的目录。每轮使用 8 个独立进程，每个作业占一张卡。
+
+```bash
+git pull --ff-only
+export DATA=/path/to/ogbench-data
+export OUTPUT=runs-1024
+python oracle.py matrix --env both --dataset-dir "$DATA" --output "$OUTPUT" --dry-run
+```
+
+预览应列出 16 条训练命令，不会启动训练。两轮共用同一个 `OUTPUT`。旧版 LAC 和两个 PAC-FQL 的 batch 为 256，更新代码不会改变已启动的进程。可核对各作业 `flags.json` 中的 `agent.batch_size`。请用新目录隔离旧结果，启动器会拒绝覆盖已有作业。
+
+### 一次启动两轮
+
+在完成上述准备的同一终端复制整个代码块。第一轮的 8 个作业全部成功后自动启动第二轮。任一作业失败时会等待同轮其他作业结束，再退出并保留日志。两轮日志分别写入输出目录下不同的 `launch-*` 子目录。
+
+```bash
+bash <<'BASH'
+set -euo pipefail
+: "${DATA:?请先导出 DATA}" "${OUTPUT:?请先导出 OUTPUT}"
+for file in {antmaze-giant,humanoidmaze-medium}-navigate-v0{,-val}.npz; do
+  [[ -s "$DATA/$file" ]] || { echo "缺少 $DATA/$file" >&2; exit 1; }
+done
+export JAX_PLATFORMS=cuda,cpu
+mkdir -p "$OUTPUT"
+logs=$(mktemp -d "$OUTPUT/launch-XXXXXXXX")
+echo "第一轮日志 $logs"
+
+gpu=0
+pids=()
+for env in antmaze humanoidmaze; do
+  for method in scaling_crl lac pac_fql pac_fql_4; do
+    CUDA_VISIBLE_DEVICES=$gpu python oracle.py "$method" --env "$env" \
+      --dataset-dir "$DATA" --output "$OUTPUT" >"$logs/$env-$method.log" 2>&1 &
+    pids+=("$!")
+    gpu=$((gpu + 1))
+  done
+done
+
+failed=0
+for pid in "${pids[@]}"; do
+  wait "$pid" || failed=1
+done
+if (( failed )); then
+  echo "第一轮有作业失败，请检查 $logs" >&2
+  exit 1
+fi
+
+# 第二轮复用 GPU 0–7
+bash run_new_8gpu.sh
+BASH
+```
+
+若第一轮已完成，只需在设置好相同的 `DATA` 和 `OUTPUT` 后运行 `bash run_new_8gpu.sh`。如果只运行第一轮，可删去上面代码块中的 `bash run_new_8gpu.sh` 这一行。
+
+## 4. 查看每 100k 的中间成功率
+
+训练中在另一个终端进入同一仓库，激活相同的 Python 环境。下例使用第 3 节的输出目录。若作业写在默认的 `runs` 目录，请将 `OUTPUT` 改为 `runs`。
+
+**立即查看一次**，只读取已有日志，不启动训练。
+
+```bash
+export OUTPUT=runs-1024
+python oracle.py matrix --env both --output "$OUTPUT" --progress
+```
+
+**每 60 秒自动刷新**，按 Ctrl+C 停止查看，不影响训练。
+
+```bash
+export OUTPUT=runs-1024
+watch -n 60 'python oracle.py matrix --env both --output "$OUTPUT" --progress'
+```
+
+每个环境显示一张表，8 列方法，10 行更新步数（100k、200k、300k、400k、500k、600k、700k、800k、900k、1000k）。`—` 表示尚无该检查点的完整评估，`0.00%` 表示已评估且没有成功回合。逐目标成功率见下列文件。
+
+- AntMaze Giant 用 `$OUTPUT/oracle-1m/OGBench/<方法>/sd000_*/eval.csv`
+- HumanoidMaze Medium 用 `$OUTPUT/humanoidmaze-medium-navigate-oraclerep-v0/oracle-1m/OGBench/<方法>/sd000_*/eval.csv`
+
+**全部 16 个作业完成后**，检查评估记录是否齐全并生成每个作业的 JSON 汇总。
+
+```bash
+export OUTPUT=runs-1024
+python oracle.py matrix --env both --output "$OUTPUT" --summary-only
+```
 
 以下保留 OGBench 上游说明。
 
