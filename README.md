@@ -2,7 +2,7 @@
 
 **[新增 CRL、IQL、TRL、DCRL 和八卡运行说明](BASELINES.md) · [安装、数据和原四组协议](ORACLE.md)**
 
-每个环境 8 组，共 16 个独立作业。每组训练一个覆盖五个任务的策略，seed 0，γ=0.995，更新 1M 次，每 100k 评估每任务 50 局。
+每个环境 8 组，共 16 个独立作业。每组训练一个覆盖五个任务的策略，seed 0，γ=0.995，正式 batch 1024，更新 1M 次，每 100k 评估每任务 50 局。
 
 | 参数 | 每个环境运行的方法 |
 |---|---|
@@ -11,6 +11,8 @@
 | `matrix` | 以上全部八组 |
 
 准备好数据后，`bash run_new_8gpu.sh` 只并行启动新增的 8 个作业。用 `python oracle.py matrix --env both --progress` 查看两个环境每 100k 的成功率。
+
+旧版本 LAC 和两组 PAC-FQL 的 batch 为 256。更新代码不会改变正在运行的作业或历史日志。用各作业 flags.json 的 agent.batch_size 核对，重新训练时可用 `--output runs-1024` 将新结果单独保存，查看进度时指定相同路径。
 
 以下保留 OGBench 上游说明。
 

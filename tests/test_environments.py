@@ -77,3 +77,26 @@ class Environments(unittest.TestCase):
 
         rates = {'evaluation/task1_success': 0.42, 'evaluation/overall_success': 0.38, 'step': 100000}
         self.assertEqual(format_rates(rates), 'task1_success=42.00% overall_success=38.00%')
+
+    def test_progress_all_16_jobs(self):
+        names = ['scaling_crl', 'lac', 'pac_fql', 'pac_fql_4', 'crl', 'iql', 'trl', 'dcrl']
+        header = ','.join(f'evaluation/task{i}_success' for i in range(1, 6))
+        with tempfile.TemporaryDirectory() as tmp:
+            expected = []
+            for env_index, env in enumerate((ANT, HUM)):
+                base = Path(tmp) if env == ANT else Path(tmp) / HUM
+                expected.extend([[env], ['step', *names]])
+                for index, name in enumerate(names):
+                    path = base / 'oracle-1m/OGBench' / name / 'sd000_x'
+                    path.mkdir(parents=True)
+                    with (path / 'eval.csv').open('w') as f:
+                        print(header + ',evaluation/overall_success,step', file=f)
+                        print('0,0,0,0,0,0,1', file=f)
+                        for k in range(1, 11):
+                            rate = (env_index * 40 + 2 * index + 2 * k) / 100
+                            print((f'{rate},' * 6) + str(100000 * k), file=f)
+                for k in range(1, 11):
+                    rates = [f'{env_index * 40 + 2 * i + 2 * k}.00%' for i in range(8)]
+                    expected.append([f'{100 * k}k', *rates])
+            out = launch('matrix', '--output', tmp, '--env', 'both', '--progress')
+            self.assertEqual([row.split() for row in out.splitlines()], expected)

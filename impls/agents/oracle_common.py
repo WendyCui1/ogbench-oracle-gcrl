@@ -71,5 +71,7 @@ def td_config(agent_name, **kwargs):
         or k.endswith('_geom_sample')
         or k in ('dataset_class', 'gc_negative', 'p_aug', 'frame_stack', 'discrete')
     }
-    cfg.update(agent_name=agent_name, oracle_xy=True, discount=0.995, tau=0.005, batch_size=256, v_min=-200.0, **kwargs)
+    cfg.update(
+        agent_name=agent_name, oracle_xy=True, discount=0.995, tau=0.005, batch_size=1024, v_min=-200.0, **kwargs
+    )
     return ml_collections.ConfigDict(cfg)

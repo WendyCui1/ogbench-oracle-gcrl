@@ -47,6 +47,16 @@ class OracleTest(unittest.TestCase):
         np.testing.assert_allclose(batch['discounts'], [0, 0, 0, 0.0625, 0.0625, 0.5])
         np.testing.assert_array_equal(batch['next_observations'][3:], data['observations'][[4, 4, 6]])
 
+    def test_full_training_batches(self):
+        from agents import lac, pac_fql, pac_fql_4, scaling_crl
+
+        for module in (scaling_crl, lac, pac_fql, pac_fql_4):
+            with self.subTest(method=module.__name__):
+                cfg = module.get_config()
+                batch = GCDataset(fixture(), cfg).sample(cfg.batch_size)
+                self.assertEqual(batch['observations'].shape, (1024, 29))
+                self.assertEqual(batch['actor_goals'].shape, (1024, 2))
+
     def test_pac_pair(self):
         from agents import pac_fql, pac_fql_4
 

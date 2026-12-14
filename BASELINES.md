@@ -36,16 +36,16 @@ python oracle.py matrix --env both --summary-only
 - 两个数据集为 `antmaze-giant-navigate-oraclerep-v0` 和 `humanoidmaze-medium-navigate-oraclerep-v0`。状态和动作分别为 29/8 维与 69/21 维。训练用离线轨迹动态重标记，所有策略输入环境状态和二维 XY 目标，Actor 目标按同轨迹未来均匀采样。训练不使用五个测试坐标或缓存目标。
 - 共用 [OGBench 入口](impls/main.py) 与 [评估函数](impls/utils/evaluation.py)。每局从 reset 读取当局的 `info['goal']`。评估温度 0，保留各方法的动作生成方式。每次评估 5 × 50 局。仅 seed 0，γ=0.995，每 100k 评估和保存一次直到 1M。另保留第 1 步评估。逐目标成功率见 eval.csv，主表保留十个 100k 间隔的五目标均值，最终分数取 800k、900k、1M 三次均值。
 - [TRL 附录 C.3 和表 4、5](https://arxiv.org/pdf/2510.22512#page=18) 的标准状态任务设置是新增组的依据。这里改为单种子、每目标 50 局，原文每目标 15 局。HumanoidMaze Medium 有对应配置。状态版 AntMaze Giant 未列出，按 AntMaze Large 迁移并将 γ 从 0.99 改为 0.995。后者也会改变几何采样的未来步长。
-- 四个新增组使用 3×512 MLP、batch 1024、Adam、学习率 3e-4，有目标网络时 τ=0.005。对照时统一的是更新数和评估预算。batch 256 的作业每次抽取的主批样本数为其四分之一。DCRL 还会采独立子批，各组总计算量不同。
+- 四个新增组使用 3×512 MLP、batch 1024、Adam、学习率 3e-4，有目标网络时 τ=0.005。完整矩阵的 16 个作业均使用正式 batch 1024。DCRL 还会采独立子批，各组总计算量不同。
 
 ## 与原四组的区别
 
 | 作业 | 价值学习及目标 | 策略 | batch |
 |---|---|---|---:|
 | 原 scaling_crl | 4 层残差双塔，批内二元对比 | DDPG+BC | 1024 |
-| 原 lac | 32 层残差 Critic，4 步 51 原子回报分布 | 确定性 Actor + MSE BC | 256 |
-| 原 pac_fql | Perceiver，1 步 201 原子回报分布 | Flow BC + 单步策略蒸馏 | 256 |
-| 原 pac_fql_4 | 仅将上一行 TD 改为 4 步 | 同上 | 256 |
+| 原 lac | 32 层残差 Critic，4 步 51 原子回报分布 | 确定性 Actor + MSE BC | 1024 |
+| 原 pac_fql | Perceiver，1 步 201 原子回报分布 | Flow BC + 单步策略蒸馏 | 1024 |
+| 原 pac_fql_4 | 仅将上一行 TD 改为 4 步 | 同上 | 1024 |
 | 新 crl | 普通 MLP 双塔，批内二元对比，潜变量 512 维 | DDPG+BC | 1024 |
 | 新 iql | GCIQL，双标量 Q、单步 TD，V 做 expectile 0.9 回归 | DDPG+BC | 1024 |
 | 新 trl | 随机中间点两段价值相乘，完整观测目标的教师蒸馏到 XY Critic | 重参数化梯度 + BC | 1024 |

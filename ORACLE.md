@@ -81,11 +81,11 @@ python oracle.py --env both --progress
 | Agent | 主干与损失 | 正式 batch | 学习率 |
 |---|---|---:|---:|
 | scaling_crl | Actor 和双 Critic 的两座塔各用 4 层残差块，宽 512，原 CRL 的二元对比损失、DDPG+BC，α=0.1 | 1024 | 3e-4 |
-| lac | LAC-L，32 层 256 宽 Critic，4×512 确定性 Actor，4 步，51 原子，BC 权重 10 | 256 | 3e-4 |
-| pac_fql | Perceiver 宽 64，16 个 latent，2 层 4 头，201 原子，1 步，4×512 流网络，蒸馏权重 10，Euler 10 步 | 256 | 1e-4 峰值 |
-| pac_fql_4 | 与上一行相同，TD 改为 4 步 | 256 | 1e-4 峰值 |
+| lac | LAC-L，32 层 256 宽 Critic，4×512 确定性 Actor，4 步，51 原子，BC 权重 10 | 1024 | 3e-4 |
+| pac_fql | Perceiver 宽 64，16 个 latent，2 层 4 头，201 原子，1 步，4×512 流网络，蒸馏权重 10，Euler 10 步 | 1024 | 1e-4 峰值 |
+| pac_fql_4 | 与上一行相同，TD 改为 4 步 | 1024 | 1e-4 峰值 |
 
-两类分布式 Critic 支撑均为 [−200, 0]，目标网络 τ=0.005。PAC 使用两组网络相同的 AdamW 调度，预热 10k，沿用上游 decay_steps=总步数−预热步数。对应 1M 次更新的学习率计划对两个版本保持相同。
+LAC 和两个 PAC-FQL 组的正式 batch 从上游默认的 256 统一为 1024，学习率保持不变。两类分布式 Critic 支撑均为 [−200, 0]，目标网络 τ=0.005。PAC 使用两组网络相同的 AdamW 调度，预热 10k，沿用上游 decay_steps=总步数−预热步数。对应 1M 次更新的学习率计划对两个版本保持相同。
 
 ## 来源和适配范围
 
