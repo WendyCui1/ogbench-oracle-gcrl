@@ -111,11 +111,15 @@ def main(_):
             example_batch['actions'] = np.full_like(example_batch['actions'], env.action_space.n - 1)
 
         agent_class = agents[config['agent_name']]
+        kwargs = {}
+        if config.get('state_bins'):
+            kwargs['training_observations'] = train_dataset.dataset['observations']
         agent = agent_class.create(
             FLAGS.seed,
             example_batch['observations'],
             example_batch['actions'],
             config,
+            **kwargs,
         )
 
     # Restore agent.

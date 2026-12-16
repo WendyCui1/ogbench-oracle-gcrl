@@ -1,8 +1,29 @@
 # Oracle GCRL · AntMaze Giant 与 HumanoidMaze Medium
 
-**2 个环境 × 8 种方法 = 16 个独立训练作业。** 每个作业训练一个策略，覆盖所在环境的五个评估目标。下方命令用同一台 8 卡机器分两轮跑完，训练中可随时查看全部 16 个作业的成功率。
+两个环境共有 **40 个作业**。原基线矩阵保留 16 个作业，新增的[动力学预测实验](DYNAMICS.md)有 24 个作业。每个作业训练一个策略，覆盖所在环境的五个评估目标。
 
-## 1. 完整实验矩阵
+## 新增实验 · 两种预测式 PAC-FQL 架构
+
+图 1 的 `shared` 在两条路径间共享 Transformer，图 2 的 `state` 用 32 个可学习的 latent 编码状态。两种架构都用完整动作向量生成一个 query，分别测试标量 Q、51 原子、201 原子，各配 1 步与 4 步 TD。两个环境都跑这 12 种配置。
+
+按[安装与数据说明](ORACLE.md#内网运行)准备好环境后，单机 8 卡分三轮启动。每轮同时跑两个环境的 8 个作业。
+
+```bash
+export DATA=/path/to/ogbench-data
+export OUTPUT=runs/dynamics
+bash run_dynamics_8gpu.sh --dry-run
+bash run_dynamics_8gpu.sh
+```
+
+在另一个终端查看 24 个作业每 100k 的五目标平均成功率。
+
+```bash
+python oracle.py dynamics --env both --output runs/dynamics --progress
+```
+
+[逐组命令、损失函数和评估设置](DYNAMICS.md)列出了新实验的全部细节。下方第 1–3 节说明原有的 16 个作业。
+
+## 1. 原基线实验矩阵
 
 表中每个环境列各有 8 个作业。编号 01–16 仅用于对照，启动时使用方法名和环境名。两轮都将 GPU 0–3 分给 AntMaze，GPU 4–7 分给 HumanoidMaze。
 

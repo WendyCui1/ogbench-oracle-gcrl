@@ -1,4 +1,7 @@
+from oracle_tasks import DYNAMICS
+
 from agents.crl import CRLAgent
+from agents.dynamics import PredictiveFQL
 from agents.gcbc import GCBCAgent
 from agents.gciql import GCIQLAgent
 from agents.gcivl import GCIVLAgent
@@ -24,3 +27,5 @@ agents = dict(
     qrl=QRLAgent,
     sac=SACAgent,
 )
+
+agents.update(dict.fromkeys(DYNAMICS, PredictiveFQL))

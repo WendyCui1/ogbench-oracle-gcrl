@@ -59,12 +59,18 @@ class PACFQL(OracleAgent):
         x = condition(obs, jnp.zeros_like(obs[..., :2]))
         cfg = dict(config, action_dim=actions.shape[-1])
         q = PerceiverQ(cfg['hidden_dim'], cfg['num_heads'], cfg['num_latents'], cfg['num_layers'], cfg['num_atoms'])
+        rng, net = cls.init_fql(seed, x, actions, cfg, q, (x, actions))
+        return cls(rng, net, flax.core.FrozenDict(cfg))
+
+    @staticmethod
+    def init_fql(seed, x, actions, cfg, q, critic_inputs):
+        """Share the policy, optimizer and target initialization with predictive critics."""
         dims = (*cfg['actor_hidden_dims'], cfg['action_dim'])
         pair = jnp.concatenate((x, actions), -1)
         modules = {'critic': q, 'target_critic': q.clone(), 'field': MLP(dims), 'actor': MLP(dims)}
         inputs = {
-            'critic': (x, actions),
-            'target_critic': (x, actions),
+            'critic': critic_inputs,
+            'target_critic': critic_inputs,
             'actor': (pair,),
             'field': (jnp.concatenate((pair, actions[:, :1]), -1),),
         }
@@ -79,8 +85,7 @@ class PACFQL(OracleAgent):
             return jax.tree_util.tree_map_with_path(decays, params)
 
         tx = optax.adamw(schedule, weight_decay=cfg['weight_decay'], mask=decay_mask)
-        rng, net = init_network(seed, modules, inputs, tx, cfg['targets'])
-        return cls(rng, net, flax.core.FrozenDict(cfg))
+        return init_network(seed, modules, inputs, tx, cfg['targets'])
 
     def propose(self, x, noise, params=None):
         return self.network.select('actor')(jnp.concatenate((x, noise), -1), params=params)
@@ -107,7 +112,13 @@ class PACFQL(OracleAgent):
         logits = net('critic')(condition(obs, goal), action, params=grad_params)
         ce = optax.softmax_cross_entropy(logits, label).mean()
 
-        x = condition(obs, batch['actor_goals'])
+        flow_loss, distill, value = self.policy_terms(batch, grad_params, keys)
+        loss = ce + flow_loss + self.config['alpha'] * distill - value
+        return loss, {'ce': ce, 'flow_loss': flow_loss, 'distill': distill, 'q': value}
+
+    def policy_terms(self, batch, grad_params, keys):
+        action = batch['actions']
+        x = condition(batch['observations'], batch['actor_goals'])
         start = jax.random.normal(keys[1], action.shape)
         t = jax.random.uniform(keys[2], (len(action), 1))
         velocity = self.velocity(x, (1 - t) * start + t * action, t, grad_params)
@@ -123,9 +134,12 @@ class PACFQL(OracleAgent):
         teacher = jnp.clip(jax.lax.fori_loop(0, steps, advance, noise), -1, 1)
         student = self.propose(x, noise, grad_params)
         distill = jnp.square(student - teacher).mean()
-        value = (nn.softmax(net('critic')(x, jnp.clip(student, -1, 1))) @ self.support).mean()
-        loss = ce + flow_loss + self.config['alpha'] * distill - value
-        return loss, {'ce': ce, 'flow_loss': flow_loss, 'distill': distill, 'q': value}
+        prediction = self.network.select('critic')(x, jnp.clip(student, -1, 1))
+        value = self.action_value(prediction).mean()
+        return flow_loss, distill, value
+
+    def action_value(self, prediction):
+        return nn.softmax(prediction) @ self.support
 
 
 def get_config():

@@ -26,6 +26,9 @@ def oracle_batch(sampler, batch, idxs, value_idxs, actor_idxs):
         raise ValueError('Expected 2D oracle_reps')
     batch['value_goals'] = xy[value_idxs]
     batch['actor_goals'] = xy[actor_idxs]
+    if cfg.get('state_bins'):
+        # Auxiliary labels always describe the physical next step, even for 4-step TD.
+        batch['dynamics_next'] = batch['next_observations']
     if cfg['horizon'] == 1:
         batch['discounts'] = cfg['discount'] * batch['masks']
     else:

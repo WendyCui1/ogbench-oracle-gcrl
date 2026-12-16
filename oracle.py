@@ -9,12 +9,23 @@ import subprocess
 import sys
 from pathlib import Path
 
-from impls.oracle_tasks import TASKS
+from impls.oracle_tasks import DYNAMICS, DYNAMICS_HEADS, TASKS
 
 ROOT = Path(__file__).resolve().parent
 METHODS = ('scaling_crl', 'lac', 'pac_fql', 'pac_fql_4')
 ADDED = ('crl', 'iql', 'trl', 'dcrl')
-GROUPS = {'all': METHODS, 'new': ADDED, 'matrix': METHODS + ADDED}
+ROUNDS = {
+    f'dyn_{head}': tuple(name for name, (_, n, _) in DYNAMICS.items() if n == atoms)
+    for head, atoms in DYNAMICS_HEADS.items()
+}
+GROUPS = {
+    'all': METHODS,
+    'new': ADDED,
+    'matrix': METHODS + ADDED,
+    **ROUNDS,
+    'dynamics': tuple(DYNAMICS),
+    'combined': METHODS + ADDED + tuple(DYNAMICS),
+}
 CHECKPOINTS = tuple(range(100000, 1000001, 100000))
 STEPS = (800000, 900000, 1000000)
 
@@ -81,10 +92,13 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
         'agent',
-        choices=(*METHODS, *ADDED, *GROUPS),
+        choices=(*METHODS, *ADDED, *DYNAMICS, *GROUPS),
         nargs='?',
         default='all',
-        help='all (default): original four, new: CRL/IQL/TRL/DCRL, matrix: all eight per environment',
+        help=(
+            'all (default): original four, new: CRL/IQL/TRL/DCRL, matrix: original eight, '
+            'dynamics: 12 predictive variants, combined: all 20 per environment'
+        ),
     )
     p.add_argument('--dataset-dir', type=Path, default=Path.home() / '.ogbench/data')
     p.add_argument('--output', type=Path, default=Path('runs'))
@@ -110,7 +124,12 @@ def run_task(args, methods, task):
     for name in methods:
         if args.summary_only or args.progress:
             break
-        agent_file = f'agents/references.py:{name},{task}' if name in ADDED else f'agents/{name}.py'
+        if name in DYNAMICS:
+            agent_file = f'agents/dynamics.py:{name}'
+        elif name in ADDED:
+            agent_file = f'agents/references.py:{name},{task}'
+        else:
+            agent_file = f'agents/{name}.py'
         cmd = [
             sys.executable,
             'main.py',
@@ -144,7 +163,13 @@ def run_task(args, methods, task):
         env = dict(os.environ, PYTHONPATH=str(ROOT) + os.pathsep + os.environ.get('PYTHONPATH', ''))
         subprocess.run(cmd, check=True, env=env, cwd=ROOT / 'impls')
     if not args.dry_run:
-        summarize(base, methods, args.smoke, task, args.progress)
+        if args.agent in ('combined', 'dynamics'):
+            if args.agent == 'combined':
+                summarize(base, GROUPS['matrix'], args.smoke, task, args.progress)
+            for group in ROUNDS.values():
+                summarize(base, group, args.smoke, task, args.progress)
+        else:
+            summarize(base, methods, args.smoke, task, args.progress)
 
 
 if __name__ == '__main__':
