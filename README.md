@@ -6,11 +6,13 @@
 
 图 1 的 `shared` 在两条路径间共享 Transformer，图 2 的 `state` 用 32 个可学习的 latent 编码状态。两种架构都用完整动作向量生成一个 query，分别测试标量 Q、51 原子、201 原子，各配 1 步与 4 步 TD。两个环境都跑这 12 种配置。
 
+**前向目标**为单步状态变化量 `Δs = s[t+1] − s[t]`，每维 64 个分位数桶。TD、前向和逆向的权重分别为 1、1 和 0.1。变化量版使用独立输出目录，旧版绝对状态预测的 checkpoint 不可混用。
+
 按[安装与数据说明](ORACLE.md#内网运行)准备好环境后，单机 8 卡分三轮启动。每轮同时跑两个环境的 8 个作业。
 
 ```bash
 export DATA=/path/to/ogbench-data
-export OUTPUT=runs/dynamics
+export OUTPUT=runs/dynamics-delta
 bash run_dynamics_8gpu.sh --dry-run
 bash run_dynamics_8gpu.sh
 ```
@@ -18,7 +20,7 @@ bash run_dynamics_8gpu.sh
 在另一个终端查看 24 个作业每 100k 的五目标平均成功率。
 
 ```bash
-python oracle.py dynamics --env both --output runs/dynamics --progress
+python oracle.py dynamics --env both --output runs/dynamics-delta --progress
 ```
 
 [逐组命令、损失函数和评估设置](DYNAMICS.md)列出了新实验的全部细节。下方第 1–3 节说明原有的 16 个作业。

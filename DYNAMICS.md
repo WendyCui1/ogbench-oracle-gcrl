@@ -1,4 +1,4 @@
-# 预测式 PAC-FQL · 两种共享方式
+# 预测式 PAC-FQL · 单步状态变化量
 
 [Agent 实现](impls/agents/dynamics.py)沿用 [PAC-FQL](impls/agents/pac_fql.py) 的策略、优化器和目标网络更新，替换 Critic，并加入前向、逆向动力学监督。每个环境有 12 个配置，合计 24 个独立作业。原有 16 个作业的名称和输出目录保持不变。
 
@@ -9,7 +9,7 @@
 ```bash
 git pull --ff-only
 export DATA=/path/to/ogbench-data
-export OUTPUT=runs/dynamics
+export OUTPUT=runs/dynamics-delta
 bash run_dynamics_8gpu.sh --dry-run
 bash run_dynamics_8gpu.sh
 ```
@@ -36,7 +36,7 @@ CUDA_VISIBLE_DEVICES=0 python oracle.py state_c201_1 --env humanoidmaze --datase
 另开终端，在仓库根目录设置相同的输出根目录。第一条查询命令在训练过程中可反复执行，缺失点显示为横线。最后一条在 24 个作业完成后执行，会校验每项成绩并写入各方法的 JSON。
 
 ```bash
-export OUTPUT=runs/dynamics
+export OUTPUT=runs/dynamics-delta
 python oracle.py dynamics --env both --output "$OUTPUT" --progress
 python oracle.py dynamics --env both --output "$OUTPUT" --summary-only
 ```
@@ -60,15 +60,22 @@ python oracle.py dynamics --env both --output "$OUTPUT" --summary-only
 
 ### 训练目标
 
-全部 24 个预测式作业的 Critic 损失为 `TD + 1.0 × forward_ce + 0.1 × inverse_nll`。日志记录加权前的分项。辅助权重和前向分桶数见 [get_config](impls/agents/dynamics.py)。旧版 `02959f1` 的前向和逆向权重分别为 0.1 和 1.0。若已跑过旧版，请为新实验指定独立的 `OUTPUT`，例如 `runs/dynamics-fwd1-inv01`，查看进度和汇总时使用同一目录。
+全部 24 个预测式作业的 Critic 损失为 `TD + 1.0 × forward_ce + 0.1 × inverse_nll`。日志记录加权前的分项。辅助权重和前向分桶数见 [get_config](impls/agents/dynamics.py)。对照版本 [240b5b2](https://github.com/WendyCui1/ogbench-oracle-gcrl/tree/240b5b2) 使用相同权重和绝对下一状态标签。
+
+### 单步变化量标签
+
+前向头对每一维预测 `Δs[t] = s[t+1] − s[t]` 所在的桶。目标是原始 29 或 69 维观测的逐坐标差，使用有符号变化量，排除另行拼接的二维目标。输出为每维 64 个 logits，标签是小于该变化量的分位数边界个数。先逐维计算分类交叉熵，再对样本和状态维度取平均。
+
+训练开始时，在训练集有效动作行中等间隔选取最多 65,536 条单步转移，分别估计各维变化量的 63 个分位点。保留片段最后一个动作到末观测的转移，排除末观测到下一段起点的跳变。验证集复用训练边界。配置文件 `flags.json` 中的 `forward_target` 为 `state_delta`，checkpoint 中的字段为 `delta_edges`。沿用旧版方法名称，建议从头训练并使用默认的 `runs/dynamics-delta` 目录，避免混入旧结果。
+
+### 各分支训练细节
 
 - **TD** 使用 [Oracle 采样器](impls/utils/oracle.py) 的 1 步或 4 步累计奖励。每步折扣 0.995，按重标记的轨迹索引判定命中，命中后停止累计并关闭 bootstrap。窗口到达轨迹末端时缩短，用实际步数计算折扣。后继动作由 FQL 策略采样，后继价值由目标 Critic 计算并停止梯度。
 - **标量 Q** 用均方误差。**51/201 原子**都将完整的后继概率通过 Bellman 更新投影到均匀支撑区间 `[-200, 0]`，用交叉熵训练，策略优化时取期望。
-- **前向预测** 始终预测真实的下一环境步状态，不包含目标坐标。每个状态维度用 64 桶，按维度和样本平均交叉熵。桶边界仅用训练集最多 65,536 个等间隔抽取的状态逐维估计分位数，随 checkpoint 保存，验证时复用。
 - **逆动力学** 始终由当前状态、下一环境步状态及同一目标预测当前动作。输出对角高斯的均值和 log 标准差，后者截断到 `[-5, 2]`，负对数似然在动作维和样本间平均。
 - **策略** 复用 4×512 的 FQL 网络、10 步 Euler 积分、权重为 10 的蒸馏和 Q 最大化。AdamW 峰值学习率 1e-4，预热 10k 步，权重衰减 0.001，目标网络更新系数 0.005。
 
-改变 TD 步长时只改变价值目标。采样器在构造多步目标前单独保留 `dynamics_next = s[t+1]`，避免用四步后的状态监督当前动作。
+改变 TD 步长时只改变价值目标。采样器始终保留 `dynamics_next = s[t+1]`。四步 TD 可以使用 `s[t+4]`，前向标签仍为 `s[t+1] − s[t]`，逆向输入仍是原始的 `s[t]` 和 `s[t+1]`。
 
 ## 统一协议
 

@@ -128,15 +128,33 @@ class DynamicsTest(unittest.TestCase):
             self.assertEqual(config.num_latents, 32 if method.startswith('state') else 0)
             self.assertEqual(config.layout, method.split('_')[0])
 
-    def test_joint_loss_weights_forward_fully_and_inverse_by_one_tenth(self):
+    def test_delta_quantiles_ignore_resets_and_keep_last_actions(self):
+        from agents.dynamics import fit_delta_edges
+        from utils.datasets import Dataset
+
+        # Valid deltas [1, -2], [3, -4], [5, -6], [7, -8]. Never connect rows 2 and 3.
+        obs = np.array([[0, 0], [1, -2], [4, -6], [100, 200], [105, 194], [112, 186]], dtype='f')
+        valid = np.array([1, 1, 0, 1, 1, 0], dtype='f')
+        compact = Dataset.create(observations=obs, valids=valid)
+        indices = np.flatnonzero(valid)
+        explicit = Dataset.create(observations=obs[indices], next_observations=obs[indices + 1])
+        for data in (compact, explicit):
+            np.testing.assert_array_equal(fit_delta_edges(data, 2), [[4], [-5]])
+        with self.assertRaises(ValueError):
+            fit_delta_edges(Dataset.create(observations=obs), 2)
+
+    def test_joint_loss_uses_one_step_deltas_and_preserves_weights(self):
         from agents.dynamics import PredictiveFQL, get_config
+        from agents.oracle_common import condition
+        from utils.datasets import Dataset
 
         cfg = get_config('shared_c51_4')
         cfg.update({'hidden_dim': 8, 'actor_hidden_dims': (16,), 'state_bins': 8})
         rng = np.random.default_rng(0)
         obs = rng.normal(size=(4, 29)).astype('f')
         actions = rng.uniform(-1, 1, size=(4, 8)).astype('f')
-        agent = PredictiveFQL.create(0, obs, actions, cfg, training_observations=obs)
+        data = Dataset.create(observations=obs, valids=np.array([1, 1, 1, 0]))
+        agent = PredictiveFQL.create(0, obs, actions, cfg, training_dataset=data)
         batch = {
             'observations': obs,
             'actions': actions,
@@ -148,6 +166,16 @@ class DynamicsTest(unittest.TestCase):
             'discounts': np.zeros(4, 'f'),
         }
         total, metrics = agent.total_loss(batch, agent.network.params)
+        # Compute the supervision independently, using the physical next state, never the TD successor.
+        x = condition(obs, batch['value_goals'])
+        nx = condition(batch['dynamics_next'], batch['value_goals'])
+        _, logits, _ = agent.network.select('critic')(x, actions, nx)
+        boundaries = np.quantile(np.diff(obs, axis=0), np.arange(1, 8) / 8, axis=0).T.astype('f')
+        np.testing.assert_array_equal(agent.delta_edges, boundaries)
+        delta = batch['dynamics_next'] - obs
+        labels = (delta[..., None] > boundaries).sum(axis=-1)
+        ce = -np.take_along_axis(np.asarray(jax.nn.log_softmax(logits)), labels[..., None], axis=-1).mean()
+        np.testing.assert_allclose(metrics['forward_ce'], ce, rtol=1e-5)
         policy = metrics['flow_loss'] + 10 * metrics['distill'] - metrics['q']
         expected = metrics['td'] + metrics['forward_ce'] + 0.1 * metrics['inverse_nll']
         np.testing.assert_allclose(total - policy, expected, rtol=1e-5)

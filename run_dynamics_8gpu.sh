@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 data=${DATA:-"$HOME/.ogbench/data"}
-output=${OUTPUT:-runs/dynamics}
+output=${OUTPUT:-runs/dynamics-delta}
 mode=${1:-all}
 if [[ $# -gt 1 || ! "$mode" =~ ^(all|q|c51|c201|--dry-run)$ ]]; then
     echo "Usage: bash run_dynamics_8gpu.sh [all|q|c51|c201|--dry-run]" >&2

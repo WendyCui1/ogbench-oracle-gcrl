@@ -1,4 +1,4 @@
-"""Predictive PAC-FQL critics with shared-query or shared-state attention."""
+"""One-step state-delta PAC-FQL critics with shared-query or shared-state attention."""
 
 import math
 
@@ -105,19 +105,31 @@ class DynamicsCritic(nn.Module):
         return value, logits.reshape((len(h), obs_dim, self.bins)), gaussian
 
 
-def fit_edges(observations, bins):
-    """Per-coordinate quantiles from a deterministic training-only subsample."""
-    if bins < 2 or len(observations) < 2:
-        raise ValueError('Need at least two training observations and two state bins')
-    idx = np.linspace(0, len(observations) - 1, min(len(observations), 65536), dtype=int)
-    edges = np.quantile(observations[idx], np.arange(1, bins) / bins, axis=0).T
+def fit_edges(values, bins):
+    """Compute per-coordinate quantile boundaries from an array of examples."""
+    if bins < 2 or len(values) < 2:
+        raise ValueError('Need at least two training examples and two bins')
+    edges = np.quantile(values, np.arange(1, bins) / bins, axis=0).T
     if not np.isfinite(edges).all():
-        raise ValueError('Non-finite state quantiles')
+        raise ValueError('Non-finite quantile boundaries')
     return jnp.asarray(edges, dtype=jnp.float32)
 
 
-def auxiliary_losses(logits, gaussian, next_obs, action, edges):
-    labels = (next_obs[..., None] > edges).sum(axis=-1)
+def fit_delta_edges(dataset, bins):
+    """Fit on physical one-step training transitions before goal or TD relabeling."""
+    if 'valids' not in dataset and 'next_observations' not in dataset:
+        raise ValueError('Compact data requires valids to exclude trajectory resets')
+    # A final action with a valid successor is useful. Only the terminal observation is invalid.
+    valid = dataset.valid_idxs if 'valids' in dataset else np.arange(dataset.size)
+    if 'next_observations' not in dataset and len(valid) and valid[-1] >= dataset.size - 1:
+        raise ValueError('Last compact observation has no successor')
+    idx = valid[np.linspace(0, len(valid) - 1, min(len(valid), 65536), dtype=int)]
+    batch = dataset.get_subset(idx)
+    return fit_edges(batch['next_observations'] - batch['observations'], bins)
+
+
+def auxiliary_losses(logits, gaussian, delta, action, edges):
+    labels = (delta[..., None] > edges).sum(axis=-1)
     forward = optax.softmax_cross_entropy_with_integer_labels(logits, labels).mean()
     mean, raw_scale = jnp.split(gaussian, 2, axis=-1)
     log_std = jnp.clip(raw_scale, -5.0, 2.0)
@@ -127,12 +139,12 @@ def auxiliary_losses(logits, gaussian, next_obs, action, edges):
 
 
 class PredictiveFQL(PACFQL):
-    state_edges: jax.Array
+    delta_edges: jax.Array
 
     @classmethod
-    def create(cls, seed, obs, actions, config, *, training_observations):
+    def create(cls, seed, obs, actions, config, *, training_dataset):
         cfg = dict(config, action_dim=actions.shape[-1])
-        edges = fit_edges(training_observations, cfg['state_bins'])
+        edges = fit_delta_edges(training_dataset, cfg['state_bins'])
         x = condition(obs, jnp.zeros_like(obs[..., :2]))
         critic = DynamicsCritic(
             cfg['layout'],
@@ -172,7 +184,8 @@ class PredictiveFQL(PACFQL):
             condition(obs, goal), action, condition(one_step, goal), params=grad_params
         )
         td = self.td_loss(prediction, bootstrap, batch['rewards'], batch['discounts'])
-        fwd, inv = auxiliary_losses(logits, gaussian, one_step, action, self.state_edges)
+        # Only the forward target is a delta. Inverse dynamics still sees both absolute states.
+        fwd, inv = auxiliary_losses(logits, gaussian, one_step - obs, action, self.delta_edges)
         critic = td + self.config['forward_weight'] * fwd + self.config['inverse_weight'] * inv
         flow, distill, value = self.policy_terms(batch, grad_params, keys)
         loss = critic + flow + self.config['alpha'] * distill - value
@@ -197,6 +210,7 @@ def get_config(name):
             'num_atoms': atoms,
             'horizon': horizon,
             'num_latents': 32 if layout == 'state' else 0,
+            'forward_target': 'state_delta',
             'state_bins': 64,
             'forward_weight': 1.0,
             'inverse_weight': 0.1,

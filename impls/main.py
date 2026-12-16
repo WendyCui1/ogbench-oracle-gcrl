@@ -112,8 +112,8 @@ def main(_):
 
         agent_class = agents[config['agent_name']]
         kwargs = {}
-        if config.get('state_bins'):
-            kwargs['training_observations'] = train_dataset.dataset['observations']
+        if config.get('forward_target') == 'state_delta':
+            kwargs['training_dataset'] = train_dataset.dataset
         agent = agent_class.create(
             FLAGS.seed,
             example_batch['observations'],
