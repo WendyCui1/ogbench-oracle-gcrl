@@ -128,6 +128,30 @@ class DynamicsTest(unittest.TestCase):
             self.assertEqual(config.num_latents, 32 if method.startswith('state') else 0)
             self.assertEqual(config.layout, method.split('_')[0])
 
+    def test_joint_loss_weights_forward_fully_and_inverse_by_one_tenth(self):
+        from agents.dynamics import PredictiveFQL, get_config
+
+        cfg = get_config('shared_c51_4')
+        cfg.update({'hidden_dim': 8, 'actor_hidden_dims': (16,), 'state_bins': 8})
+        rng = np.random.default_rng(0)
+        obs = rng.normal(size=(4, 29)).astype('f')
+        actions = rng.uniform(-1, 1, size=(4, 8)).astype('f')
+        agent = PredictiveFQL.create(0, obs, actions, cfg, training_observations=obs)
+        batch = {
+            'observations': obs,
+            'actions': actions,
+            'value_goals': obs[:, :2],
+            'actor_goals': obs[::-1, :2],
+            'next_observations': obs[::-1],
+            'dynamics_next': np.roll(obs, -1, axis=0),
+            'rewards': np.zeros(4, 'f'),
+            'discounts': np.zeros(4, 'f'),
+        }
+        total, metrics = agent.total_loss(batch, agent.network.params)
+        policy = metrics['flow_loss'] + 10 * metrics['distill'] - metrics['q']
+        expected = metrics['td'] + metrics['forward_ce'] + 0.1 * metrics['inverse_nll']
+        np.testing.assert_allclose(total - policy, expected, rtol=1e-5)
+
     def test_losses(self):
         from agents.dynamics import PredictiveFQL, auxiliary_losses, fit_edges, get_config
         from flax.core import FrozenDict

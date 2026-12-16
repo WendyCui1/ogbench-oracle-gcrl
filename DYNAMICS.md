@@ -60,7 +60,7 @@ python oracle.py dynamics --env both --output "$OUTPUT" --summary-only
 
 ### 训练目标
 
-Critic 损失为 `TD + 0.1 × forward_ce + 1.0 × inverse_nll`。辅助权重和前向分桶数是本次实验默认值，可在 [get_config](impls/agents/dynamics.py) 中调整。
+全部 24 个预测式作业的 Critic 损失为 `TD + 1.0 × forward_ce + 0.1 × inverse_nll`。日志记录加权前的分项。辅助权重和前向分桶数见 [get_config](impls/agents/dynamics.py)。旧版 `02959f1` 的前向和逆向权重分别为 0.1 和 1.0。若已跑过旧版，请为新实验指定独立的 `OUTPUT`，例如 `runs/dynamics-fwd1-inv01`，查看进度和汇总时使用同一目录。
 
 - **TD** 使用 [Oracle 采样器](impls/utils/oracle.py) 的 1 步或 4 步累计奖励。每步折扣 0.995，按重标记的轨迹索引判定命中，命中后停止累计并关闭 bootstrap。窗口到达轨迹末端时缩短，用实际步数计算折扣。后继动作由 FQL 策略采样，后继价值由目标 Critic 计算并停止梯度。
 - **标量 Q** 用均方误差。**51/201 原子**都将完整的后继概率通过 Bellman 更新投影到均匀支撑区间 `[-200, 0]`，用交叉熵训练，策略优化时取期望。

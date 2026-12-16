@@ -198,8 +198,8 @@ def get_config(name):
             'horizon': horizon,
             'num_latents': 32 if layout == 'state' else 0,
             'state_bins': 64,
-            'forward_weight': 0.1,
-            'inverse_weight': 1.0,
+            'forward_weight': 1.0,
+            'inverse_weight': 0.1,
         }
     )
     return config
