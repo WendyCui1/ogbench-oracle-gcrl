@@ -1,4 +1,23 @@
-# Oracle GCRL · AntMaze Giant 与 HumanoidMaze Medium
+# Oracle GCRL · 动力学消融与迷宫基线
+
+## 图 2 单步标量 Q 对照实验
+
+[完整矩阵、参数与日志说明](ABLATIONS.md)覆盖 **HumanoidMaze Medium 和 Puzzle 3×3 Play**。每个环境重跑 E0 并运行 7 个变体，共 16 个作业。八卡分两轮，每卡一个作业。新矩阵使用独立的 `ablations` 命令。原有 `matrix`、`dynamics` 和 `combined` 仍只包含原来的两个迷宫。
+
+```bash
+export DATA=/path/to/ogbench-data
+export OUTPUT=runs/ablations
+bash run_ablations_8gpu.sh --dry-run
+bash run_ablations_8gpu.sh
+```
+
+训练期间在另一终端运行以下命令，查看中间成功率并更新含五个目标与梯度范数的 CSV。
+
+```bash
+python oracle.py ablations --output runs/ablations --progress
+```
+
+## 原有实验 · AntMaze Giant 和 HumanoidMaze Medium
 
 两个环境共有 **40 个作业**。原基线矩阵保留 16 个作业，新增的[动力学预测实验](DYNAMICS.md)有 24 个作业。每个作业训练一个策略，覆盖所在环境的五个评估目标。
 

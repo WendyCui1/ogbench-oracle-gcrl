@@ -21,11 +21,11 @@ def nstep(data, starts, goals, last_valid, horizon, gamma):
 
 def oracle_batch(sampler, batch, idxs, value_idxs, actor_idxs):
     data, cfg = sampler.dataset, sampler.config
-    xy = data['oracle_reps']
-    if xy.shape[-1] != 2:
-        raise ValueError('Expected 2D oracle_reps')
-    batch['value_goals'] = xy[value_idxs]
-    batch['actor_goals'] = xy[actor_idxs]
+    goals = data['oracle_reps']
+    if goals.shape[-1] != cfg.get('goal_dim', 2):
+        raise ValueError('Oracle goal dimension does not match task')
+    batch['value_goals'] = goals[value_idxs]
+    batch['actor_goals'] = goals[actor_idxs]
     if cfg.get('state_bins'):
         # Auxiliary labels always describe the physical next step, even for 4-step TD.
         batch['dynamics_next'] = batch['next_observations']

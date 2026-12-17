@@ -70,38 +70,58 @@ class DynamicsCritic(nn.Module):
     slots: int
     atoms: int
     bins: int
+    goal_dim: int = 2
+    contrastive: bool = False
 
     @nn.compact
     def __call__(self, state_goal, action, future_goal=None):
-        # Reusing the same Flax module instance ties parameters across separate passes.
-        encode = StateTokens(self.width, name='encoder')
-        transformer = Transformer(self.width, self.heads, self.layers, self.slots, name='transformer')
-        z = encode(state_goal)
-        query = ActionQuery(self.width, name='action_encoder')(action)
-        if self.layout == 'shared':
-            # Figure 1. Both passes read the same current state tokens.
-            h = transformer(z, query)
-        elif self.layout == 'state':
-            # Figure 2. Only the state representations share the Perceiver.
-            z = transformer(z)
-            h = AttentionBlock(self.heads, name='action_read')(query, z)
+        obs_dim = state_goal.shape[-1] - self.goal_dim
+        # The CRL state-action tower must never see the matched goal, even during training.
+        def state_input(x):
+            return x[..., :obs_dim] if self.contrastive else x
+
+        if self.layout == 'residual':
+            from agents.scaling_crl import ResidualTower
+
+            encode = ResidualTower(512, 4, name='encoder')
+            z = encode(state_input(state_goal))
+            h = Decoder(512, self.width, name='action_read')(jnp.concatenate([z, action], -1))
         else:
-            raise ValueError(f'Unknown layout {self.layout}')
-        h = nn.LayerNorm(name='action_norm')(h)[:, 0] if self.layout == 'state' else h[:, 0]
-        value = Decoder(self.width // 2, self.atoms, name='value')(h)
+            encode = StateTokens(self.width, name='encoder')
+            transformer = Transformer(self.width, self.heads, self.layers, self.slots, name='transformer')
+            z = encode(state_input(state_goal))
+            query = ActionQuery(self.width, name='action_encoder')(action)
+            if self.layout == 'shared':
+                h = transformer(z, query)[:, 0]
+            elif self.layout == 'state':
+                z = transformer(z)
+                h = AttentionBlock(self.heads, name='action_read')(query, z)
+                h = nn.LayerNorm(name='action_norm')(h)[:, 0]
+            else:
+                raise ValueError(f'Unknown layout {self.layout}')
+
+        if self.contrastive:
+            from utils.networks import MLP
+
+            phi = Decoder(self.width // 2, 512, name='phi')(h)
+            psi = MLP((512, 512, 512, 512), layer_norm=True, name='psi')(state_goal[..., obs_dim:])
+            # FQL needs only the matching logits. Training also needs all in-batch pairs.
+            value = (phi, psi) if future_goal is not None else (phi * psi).sum(-1, keepdims=True) / math.sqrt(512)
+        else:
+            value = Decoder(self.width // 2, self.atoms, name='value')(h)
         if future_goal is None:
-            # Neither bootstrapping nor policy improvement has access to future observations.
             return value
 
-        obs_dim = state_goal.shape[-1] - 2
         logits = Decoder(self.width, obs_dim * self.bins, name='forward')(h)
-        z_next = encode(future_goal)
-        if self.layout == 'shared':
-            pair = transformer(z, z_next)
+        z_next = encode(state_input(future_goal))
+        if self.layout == 'residual':
+            pair = Decoder(512, self.width, name='inverse_read')(jnp.concatenate([z, z_next], -1))
+        elif self.layout == 'shared':
+            pair = transformer(z, z_next).mean(axis=1)
         else:
             pair = AttentionBlock(self.heads, name='inverse_read')(transformer(z_next), z)
-            pair = nn.LayerNorm(name='inverse_norm')(pair)
-        gaussian = Decoder(self.width, 2 * action.shape[-1], name='inverse')(pair.mean(axis=1))
+            pair = nn.LayerNorm(name='inverse_norm')(pair).mean(axis=1)
+        gaussian = Decoder(self.width, 2 * action.shape[-1], name='inverse')(pair)
         return value, logits.reshape((len(h), obs_dim, self.bins)), gaussian
 
 

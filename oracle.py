@@ -1,4 +1,4 @@
-"""Launch OGBench impls/main.py with one Oracle protocol for AntMaze and HumanoidMaze."""
+"""Launch OGBench Oracle GCRL experiments, or report completed evaluations."""
 
 import argparse
 import csv
@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from impls.oracle_tasks import DYNAMICS, DYNAMICS_HEADS, TASKS
+from impls.oracle_tasks import ABLATION_TASKS, ABLATIONS, DYNAMICS, DYNAMICS_HEADS, TASKS
 
 ROOT = Path(__file__).resolve().parent
 METHODS = ('scaling_crl', 'lac', 'pac_fql', 'pac_fql_4')
@@ -19,6 +19,7 @@ ROUNDS = {
     for head, atoms in DYNAMICS_HEADS.items()
 }
 GROUPS = {
+    'ablations': ABLATIONS,
     'all': METHODS,
     'new': ADDED,
     'matrix': METHODS + ADDED,
@@ -92,27 +93,37 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
         'agent',
-        choices=(*METHODS, *ADDED, *DYNAMICS, *GROUPS),
+        choices=(*METHODS, *ADDED, *DYNAMICS, *ABLATIONS, *GROUPS),
         nargs='?',
         default='all',
         help=(
             'all (default): original four, new: CRL/IQL/TRL/DCRL, matrix: original eight, '
-            'dynamics: 12 predictive variants, combined: all 20 per environment'
+            'dynamics: 12 predictive variants, combined: 20 per maze, '
+            'ablations: E0-E7 per environment (HumanoidMaze and Puzzle)'
         ),
     )
     p.add_argument('--dataset-dir', type=Path, default=Path.home() / '.ogbench/data')
     p.add_argument('--output', type=Path, default=Path('runs'))
     p.add_argument('--smoke', action='store_true')
-    p.add_argument('--env', choices=(*TASKS, *TASKS.values(), 'both'), default='antmaze')
+    p.add_argument('--env', choices=(*TASKS, *TASKS.values(), 'puzzle', ABLATION_TASKS['puzzle'], 'both'))
     mode = p.add_mutually_exclusive_group()
     mode.add_argument('--summary-only', action='store_true')
     mode.add_argument('--progress', action='store_true', help='Show completed evaluations during training')
     mode.add_argument('--dry-run', action='store_true')
     args = p.parse_args()
     methods = GROUPS.get(args.agent, (args.agent,))
-    tasks = TASKS.values() if args.env == 'both' else [TASKS.get(args.env, args.env)]
+    ablation = methods[0] in ABLATIONS
+    choices = ABLATION_TASKS if ablation else TASKS
+    env = args.env or ('both' if ablation else 'antmaze')
+    tasks = tuple(choices.values()) if env == 'both' else (choices.get(env, env),)
+    if not set(tasks) <= set(choices.values()):
+        p.error(f'{args.agent} supports only {tuple(choices)}')
     for task in tasks:
         run_task(args, methods, task)
+    if args.agent == 'ablations' and env == 'both' and not args.dry_run and not args.smoke:
+        from impls.ablation_results import export_ablations
+
+        export_ablations(args.output, args.progress)
 
 
 def run_task(args, methods, task):
@@ -124,7 +135,9 @@ def run_task(args, methods, task):
     for name in methods:
         if args.summary_only or args.progress:
             break
-        if name in DYNAMICS:
+        if name in ABLATIONS:
+            agent_file = f'agents/ablations.py:{name},{task}'
+        elif name in DYNAMICS:
             agent_file = f'agents/dynamics.py:{name}'
         elif name in ADDED:
             agent_file = f'agents/references.py:{name},{task}'
@@ -144,6 +157,8 @@ def run_task(args, methods, task):
             '--eval_tasks=5',
             '--eval_temperature=0',
         ]
+        if name in ABLATIONS and args.smoke:
+            cmd.append('--agent.gradient_interval=1')
         if args.smoke:
             cmd += [
                 '--train_steps=2',

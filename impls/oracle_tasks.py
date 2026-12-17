@@ -19,3 +19,11 @@ DYNAMICS = {
     for layout in ('shared', 'state')
     for horizon in (1, 4)
 }
+
+
+# Explicitly separate the two-environment ablations from the existing maze matrix.
+ABLATION_TASKS = {
+    'humanoidmaze': TASKS['humanoidmaze'],
+    'puzzle': 'puzzle-3x3-play-oraclerep-v0',
+}
+ABLATIONS = tuple(f'e{i}' for i in range(8))

@@ -74,18 +74,21 @@ class PACFQL(OracleAgent):
             'actor': (pair,),
             'field': (jnp.concatenate((pair, actions[:, :1]), -1),),
         }
+        return init_network(seed, modules, inputs, PACFQL.optimizer(cfg), cfg['targets'])
+
+    @staticmethod
+    def optimizer(cfg):
         # Both optimizers have identical rates and advance on every update.
         lr, warmup = cfg['lr'], cfg['warmup_steps']
         schedule = optax.warmup_cosine_decay_schedule(lr * 0.01, lr, warmup, cfg['train_steps'] - warmup, lr * 0.1)
 
         def decay_mask(params):
             def decays(path, leaf):
-                return leaf.ndim > 1 and path[0].key != 'modules_target_critic' and path[-1].key != 'latents'
+                return leaf.ndim > 1 and not path[0].key.startswith('modules_target_') and path[-1].key != 'latents'
 
             return jax.tree_util.tree_map_with_path(decays, params)
 
-        tx = optax.adamw(schedule, weight_decay=cfg['weight_decay'], mask=decay_mask)
-        return init_network(seed, modules, inputs, tx, cfg['targets'])
+        return optax.adamw(schedule, weight_decay=cfg['weight_decay'], mask=decay_mask)
 
     def propose(self, x, noise, params=None):
         return self.network.select('actor')(jnp.concatenate((x, noise), -1), params=params)

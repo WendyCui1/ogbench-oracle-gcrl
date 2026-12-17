@@ -10,12 +10,12 @@ import tqdm
 from absl import app, flags
 from agents import agents
 from ml_collections import config_flags
-from oracle_tasks import TASKS, format_rates
+from oracle_tasks import ABLATION_TASKS, TASKS, format_rates
 from utils.datasets import Dataset, GCDataset, HGCDataset
 from utils.env_utils import make_env_and_datasets
 from utils.evaluation import evaluate
 from utils.flax_utils import restore_agent, save_agent
-from utils.log_utils import CsvLogger, wandb, get_exp_name, get_flag_dict, get_wandb_video, setup_wandb
+from utils.log_utils import CsvLogger, get_exp_name, get_flag_dict, get_wandb_video, setup_wandb, wandb
 
 FLAGS = flags.FLAGS
 
@@ -65,7 +65,10 @@ def main(_):
     reference = config.get('reference_method')
     if reference and config.reference_task != FLAGS.env_name:
         raise ValueError('The reference configuration must match --env_name')
-    if oracle and FLAGS.env_name not in TASKS.values():
+    ablation = config.get('ablation_task')
+    if ablation and (ablation != FLAGS.env_name or ablation not in ABLATION_TASKS.values()):
+        raise ValueError('The ablation configuration must match --env_name')
+    if oracle and not ablation and FLAGS.env_name not in TASKS.values():
         raise ValueError(f'Expected an Oracle dataset in {tuple(TASKS.values())}')
     env, train_dataset, val_dataset = make_env_and_datasets(
         FLAGS.env_name, frame_stack=config['frame_stack'], dataset_dir=FLAGS.dataset_dir
@@ -97,8 +100,8 @@ def main(_):
                 raise ValueError(f'Dataset dimensions do not match {FLAGS.env_name}')
         env.action_space.seed(FLAGS.seed)
         _, reset_info = env.reset(seed=FLAGS.seed)
-        if reset_info['goal'].shape != (2,) or len(env.unwrapped.task_infos) != 5:
-            raise ValueError('Expected five Oracle XY tasks')
+        if reset_info['goal'].shape != (config.get('goal_dim', 2),) or len(env.unwrapped.task_infos) != 5:
+            raise ValueError('Expected five tasks with the configured Oracle goal shape')
         # Separate evaluation randomness so differing batch sizes do not change test goals.
         eval_rng = np.random.RandomState(FLAGS.seed).get_state()
 
@@ -129,6 +132,16 @@ def main(_):
     # Train agent.
     train_logger = CsvLogger(os.path.join(FLAGS.save_dir, 'train.csv'))
     eval_logger = CsvLogger(os.path.join(FLAGS.save_dir, 'eval.csv'))
+    if ablation:
+        gradient_logger = CsvLogger(os.path.join(FLAGS.save_dir, 'gradients.csv'))
+        # Preserve the sampler stream. Measure the next training minibatch at each checkpoint.
+        def record_gradients(step):
+            state = np.random.get_state()
+            probe = train_dataset.sample(config['batch_size'])
+            np.random.set_state(state)
+            gradient_logger.log(agent.gradients(probe), step=step)
+
+        record_gradients(0)
     first_time = time.time()
     last_time = time.time()
     for i in tqdm.tqdm(range(1, FLAGS.train_steps + 1), smoothing=0.1, dynamic_ncols=True):
@@ -152,6 +165,9 @@ def main(_):
                 wandb.log(train_metrics, step=i)
             train_logger.log(train_metrics, step=i)
 
+        if ablation and i % config['gradient_interval'] == 0:
+            record_gradients(i)
+
         # Evaluate agent.
         if i == 1 or i % FLAGS.eval_interval == 0:
             if oracle:
@@ -168,7 +184,7 @@ def main(_):
             num_tasks = FLAGS.eval_tasks if FLAGS.eval_tasks is not None else len(task_infos)
             for task_id in tqdm.trange(1, num_tasks + 1):
                 task_name = task_infos[task_id - 1]['task_name']
-                eval_info, trajs, cur_renders = evaluate(
+                eval_info, _, cur_renders = evaluate(
                     agent=eval_agent,
                     env=env,
                     task_id=task_id,
@@ -208,6 +224,8 @@ def main(_):
         if i % FLAGS.save_interval == 0:
             save_agent(agent, FLAGS.save_dir, i)
 
+    if ablation:
+        gradient_logger.close()
     train_logger.close()
     eval_logger.close()
 
